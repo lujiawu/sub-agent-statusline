@@ -38,6 +38,7 @@ import {
   byPriority,
   deriveStatus,
   isBusy,
+  isExpired,
   maxCandidates,
   type V2LiveStatus,
   type V2Session,
@@ -77,6 +78,8 @@ interface MonitorState {
 const state: MonitorState = { context: null, prefs: null, setPrefs: null };
 
 const [tick, setTick] = createSignal(0);
+// Shared clock so row expiry and the elapsed meta refresh from one tick.
+const [now, setNow] = createSignal(Date.now());
 const [focused, setFocused] = createSignal(false);
 // The cursor follows a session ID; `lastIndex` is only the fallback position
 // when the selected session leaves the visible rows.
@@ -161,22 +164,16 @@ function childrenOf(sessionID: string | undefined): V2Session[] {
   }
 }
 
-function allSubagents(): V2Session[] {
-  const context = state.context;
-  tick();
-  if (!context) return [];
-  try {
-    return (context.data.session.list() ?? [])
-      .map((session) =>
-        toV2Session(session, liveStatus(context, session.id)),
-      )
-      .filter(
-        (session): session is V2Session =>
-          Boolean(session && session.parentID),
-      );
-  } catch {
-    return [];
-  }
+// Rows kept relevant for the current session: finished runs outside the
+// TTL window drop out unless the completed-history toggle opts back in.
+function scopedRows(
+  items: V2Session[],
+  showCompleted: boolean,
+  now: number,
+): V2Session[] {
+  return showCompleted
+    ? items
+    : items.filter((session) => !isExpired(session, now));
 }
 
 // Display names come from the host's cached model catalog for the session's
@@ -385,8 +382,11 @@ function SidebarSubagents(props: { sessionID: string }) {
   const context = usePlugin();
 
   const items = createMemo(() => childrenOf(props.sessionID));
+  const relevant = createMemo(() =>
+    scopedRows(items(), state.prefs?.showCompleted ?? false, now()),
+  );
   const visible = createMemo(() =>
-    maxCandidates(items(), state.prefs?.showCompleted ?? false, MAX_DONE_ROWS),
+    maxCandidates(relevant(), state.prefs?.showCompleted ?? false, MAX_DONE_ROWS),
   );
 
   useKeymapLayer(context, visible);
@@ -404,7 +404,6 @@ function SidebarSubagents(props: { sessionID: string }) {
     requestRefresh();
   });
 
-  const [now, setNow] = createSignal(Date.now());
   createEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), ELAPSED_TICK_MS);
     onCleanup(() => clearInterval(timer));
@@ -430,7 +429,7 @@ function SidebarSubagents(props: { sessionID: string }) {
     let stale = 0;
     let done = 0;
     let failed = 0;
-    for (const session of items()) {
+    for (const session of relevant()) {
       switch (deriveStatus(session)) {
         case "done":
           done += 1;
@@ -460,9 +459,10 @@ function SidebarSubagents(props: { sessionID: string }) {
   const failedColor = () => themeColor("error");
   const staleColor = () => themeColor("stale");
 
-  // Always rendered, even with zero subagents: the monitor keeps a visible
-  // sidebar presence and the counters stay readable at a glance.
+  // Zero relevant subagents: the whole contribution hides and the sidebar
+  // space returns to the host.
   return (
+    <Show when={relevant().length > 0}>
     <box flexDirection="column" paddingX={1} paddingY={1}>
       {/* V1 parity: the header works as a clickable tab that collapses/expands
           the list without requiring keyboard focus. */}
@@ -548,11 +548,16 @@ function SidebarSubagents(props: { sessionID: string }) {
         <text fg={subdued()}>{"j/k · enter · c · h/l · esc"}</text>
       </Show>
     </box>
+    </Show>
   );
 }
 
 function FooterSummary() {
-  const all = createMemo(() => allSubagents());
+  // Same scope and window as the sidebar: the current session's relevant
+  // children only, never the whole project history.
+  const all = createMemo(() =>
+    scopedRows(childrenOf(activeSessionID()), false, now()),
+  );
   const busyCount = createMemo(
     () => all().filter((session) => isBusy(session)).length,
   );

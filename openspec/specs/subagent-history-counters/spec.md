@@ -2,9 +2,29 @@
 
 ## Purpose
 
-Define sidebar/statusline subagent counter semantics for current-session history, visible rows, wrapper exclusion, and session-scoped hydration.
+Define sidebar/statusline subagent counter semantics for current-session history, visible rows, wrapper exclusion, session-scoped hydration, and TTL expiry of finished rows.
 
 ## Requirements
+
+### Requirement: TTL window for finished runs
+
+The system MUST exclude current-session finished rows (done, error, unknown) whose last activity is older than the TTL window from visible rows, counters, and the footer summary. Active rows (running, stale) MUST never be excluded by the window. The completed-history toggle MUST opt back into the full history.
+(Previously: expired history remained counted and could remain visible.)
+
+#### Scenario: Expired history stops counting
+
+- GIVEN finished subagent rows older than the window
+- WHEN the sidebar/header/footer counters render
+- THEN those rows are excluded from `running`, `done`, `err`, and visible rows
+- AND no visible row references them
+
+#### Scenario: Empty window hides the whole contribution
+
+- GIVEN the current session's family contains only expired rows or none
+- WHEN the sidebar/footer slots render
+- THEN no header, counters, or rows are shown
+
+
 
 ### Requirement: Historical total counter
 

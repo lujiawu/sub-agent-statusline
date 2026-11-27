@@ -90,6 +90,24 @@ export function isBusy(session: V2Session, now = Date.now()): boolean {
   return deriveStatus(session, now) === "running";
 }
 
+/**
+ * Finished runs stop polluting the sidebar once they fall outside this
+ * window; the completed-history toggle (`showCompleted`) opts back in.
+ */
+export const FINISHED_TTL_MS = 2 * 60 * 60_000;
+
+/** True for terminal rows (done, error, unknown) older than the TTL. */
+export function isExpired(
+  session: V2Session,
+  now = Date.now(),
+  ttl = FINISHED_TTL_MS,
+): boolean {
+  const status = deriveStatus(session, now);
+  if (status === "running" || status === "stale") return false;
+  const updated = session.time?.updated ?? session.time?.created;
+  return updated !== undefined && now - updated > ttl;
+}
+
 /** Terminal rows share the done cap when completed history is hidden. */
 function isTerminal(status: SubagentStatus): boolean {
   return status === "done" || status === "unknown";
